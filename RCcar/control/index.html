@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XenonCar Programmer</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#2c3038; --text:#e8e9ec; --muted:#8b909a;
+          --accent:#ffb020; --go:#3ecf8e; --stop:#ff5a52; --blue:#4a9dff; --purple:#a77bff; --teal:#2ec4c4; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .app { display:grid; grid-template-columns:230px minmax(320px,1fr) minmax(300px,420px); gap:14px; height:100%; padding:14px; }
+  @media (max-width:980px){ .app{ grid-template-columns:1fr; height:auto; } }
+  .col { display:flex; flex-direction:column; gap:12px; min-height:0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
+  h1 { font-size:18px; margin:0 0 2px; } h2 { font-size:14px; margin:0 0 8px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
+  .status { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:14px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--stop); flex:none; }
+  .dot.on { background:var(--go); box-shadow:0 0 10px var(--go); }
+  button { padding:11px; font:600 15px system-ui; border-radius:11px; border:0; background:var(--accent); color:#1a1300; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.stop { background:var(--stop); color:#fff; }
+  button.run { background:var(--go); color:#062616; }
+  .full { width:100%; }
+  .row { display:flex; gap:8px; align-items:center; }
+  /* palette */
+  .pal { display:flex; flex-direction:column; gap:8px; }
+  .pal button { text-align:left; color:#fff; font-weight:600; }
+  .k-fwd { background:#2f8f5b !important; } .k-left { background:#2f6fd0 !important; } .k-right { background:#7a4fd8 !important; }
+  .k-wait { background:#6b7280 !important; } .k-rep { background:#d0821c !important; } .k-end { background:#8a5a14 !important; }
+  /* program */
+  .prog { flex:1; overflow:auto; background:#111317; border:1px solid var(--line); border-radius:12px; padding:10px; min-height:260px; }
+  .blk { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; margin-bottom:6px; color:#fff; cursor:grab; border:2px solid transparent; }
+  .blk.drop { border-top-color:var(--accent); }
+  .blk.now { border-color:#fff; box-shadow:0 0 0 3px rgba(255,255,255,.25); }
+  .blk .n { font:12px ui-monospace,monospace; opacity:.7; width:20px; }
+  .blk .t { font-weight:600; white-space:nowrap; }
+  .blk input { width:64px; padding:4px 6px; border-radius:7px; border:0; font:600 14px system-ui; background:rgba(0,0,0,.28); color:#fff; }
+  .blk .u { font-size:13px; opacity:.85; }
+  .blk .sp { flex:1; }
+  .blk .ib { background:rgba(0,0,0,.25); color:#fff; padding:4px 8px; border-radius:7px; font-size:13px; }
+  .empty { color:var(--muted); text-align:center; padding:40px 10px; }
+  .err { color:var(--stop); font-size:13px; min-height:18px; }
+  /* sim */
+  canvas { width:100%; aspect-ratio:1; background:#0f1114; border:1px solid var(--line); border-radius:12px; display:block; }
+  label.s { display:flex; justify-content:space-between; color:var(--muted); font-size:13px; margin:6px 0 4px; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  #log { height:90px; overflow:auto; font:12px ui-monospace,monospace; color:var(--muted); background:#111317; border-radius:8px; padding:6px 8px; }
+  select { background:#111317; color:var(--text); border:1px solid var(--line); border-radius:9px; padding:8px; font:14px system-ui; flex:1; min-width:0; }
+  .note { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- left: connection + blocks -->
+  <div class="col">
+    <div class="card">
+      <h1>XenonCar Programmer</h1>
+      <div class="status"><span class="dot" id="dot"></span><span id="status">Not connected</span></div>
+      <div class="status" style="margin-top:4px">Battery: <span id="batt" style="color:var(--text)">–</span></div>
+    </div>
+    <div class="card col" style="gap:8px">
+      <button id="connect" class="full">Connect (Bluetooth)</button>
+      <button id="usb" class="secondary full">Connect by USB cable</button>
+    </div>
+    <div class="card">
+      <h2>Blocks (click to add)</h2>
+      <div class="pal">
+        <button class="k-fwd"   data-add="fwd">▲ Forward</button>
+        <button class="k-left"  data-add="left">↰ Turn left</button>
+        <button class="k-right" data-add="right">↱ Turn right</button>
+        <button class="k-wait"  data-add="wait">■ Stop &amp; wait</button>
+        <button class="k-rep"   data-add="rep">⟳ Repeat … End</button>
+      </div>
+      <p class="note">The car has no reverse: its motor switches only go forward.</p>
+    </div>
+  </div>
+
+  <!-- middle: program -->
+  <div class="col">
+    <div class="card col" style="flex:1;min-height:0">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Program</h2>
+        <span class="note" id="total"></span></div>
+      <div class="prog" id="prog"></div>
+      <div class="err" id="err"></div>
+      <div class="row">
+        <button class="run" id="run" style="flex:2">▶ Run on car</button>
+        <button class="secondary" id="sim" style="flex:1">Preview</button>
+        <button class="stop" id="stop" style="flex:1">■ STOP</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <select id="slots"></select>
+        <button class="secondary" id="save">Save</button>
+        <button class="secondary" id="load">Open</button>
+        <button class="secondary" id="del">Delete</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="secondary" id="export" style="flex:1">Download file</button>
+        <button class="secondary" id="import" style="flex:1">Open file</button>
+        <button class="secondary" id="clear" style="flex:1">Clear</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+  </div>
+
+  <!-- right: preview + tuning -->
+  <div class="col">
+    <div class="card">
+      <h2>Preview (top view)</h2>
+      <canvas id="cv" width="800" height="800"></canvas>
+      <p class="note" style="margin:6px 0 0">Grid squares are 50 cm. The preview is a guess: tune the two sliders below until it matches your car.</p>
+    </div>
+    <div class="card">
+      <label class="s"><span>Car speed at 100%</span><span id="vv">60 cm/s</span></label>
+      <input type="range" id="vmax" min="20" max="150" value="60">
+      <label class="s"><span>Turn speed at 100%</span><span id="wv">180 °/s</span></label>
+      <input type="range" id="wmax" min="45" max="540" value="180">
+      <label class="s"><span>Turn style</span></label>
+      <select id="tstyle" style="width:100%">
+        <option value="pivot">Tight: one side stops</option>
+        <option value="gentle">Gentle: one side slows to half</option>
+      </select>
+    </div>
+    <div class="card"><div id="log"></div></div>
+  </div>
+</div>
+
+<script>
+// ===================== link (same protocol as the remote page) =====================
+const SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const TX  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const TICK_MS = 50;                                    // resend drive command every 50 ms (car stops after 500 ms of silence)
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let device = null, rx = null, busy = false, busySince = 0;
+let port = null, usbWriter = null, usbReader = null, usbHb = null;
+
+function log(m) { const d = $("log"); d.textContent += m + "\n"; d.scrollTop = d.scrollHeight; if (d.textContent.length > 4000) d.textContent = d.textContent.slice(-3000); }
+function setStatus(t, on) { $("status").textContent = t; $("dot").className = "dot" + (on ? " on" : ""); refreshButtons(); }
+const connected = () => !!rx;
+
+if (!navigator.bluetooth) { $("connect").disabled = true; $("connect").textContent = "Bluetooth needs Chrome"; }
+if (!navigator.serial) { $("usb").disabled = true; $("usb").textContent = "USB needs Chrome"; }
+
+async function write(text) {
+  if (usbWriter) { if (busy) return false; busy = true;
+    try { await usbWriter.write(enc.encode(text + "\n")); return true; } catch (e) { return false; } finally { busy = false; } }
+  if (!rx) return false;
+  if (busy && performance.now() - busySince < 300) return false;
+  busy = true; busySince = performance.now();
+  try { const b = enc.encode(text);
+        if (rx.writeValueWithoutResponse) await rx.writeValueWithoutResponse(b); else await rx.writeValue(b); return true; }
+  catch (e) { return false; } finally { busy = false; }
+}
+async function sendStop() { for (let i = 0; i < 3; i++) { await write("S"); await sleep(30); } }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+$("connect").onclick = async () => {
+  if (device && device.gatt.connected) { await stopProgram(); device.gatt.disconnect(); return; }
+  try {
+    if (!device) { setStatus("Searching…");
+      device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+      device.addEventListener("gattserverdisconnected", () => { rx = null; abortRun("Bluetooth lost"); setStatus("Not connected");
+        $("connect").textContent = "Connect (Bluetooth)"; $("connect").className = "full"; $("usb").disabled = !navigator.serial; log("disconnected"); }); }
+    setStatus("Connecting…");
+    let server = null;
+    for (let i = 0; i < 3 && !server; i++) { try { server = await device.gatt.connect(); } catch (e) { if (i === 2) throw e; await sleep(400); } }
+    const svc = await server.getPrimaryService(SVC);
+    rx = await svc.getCharacteristic(RX);
+    const tx = await svc.getCharacteristic(TX);
+    await tx.startNotifications();
+    tx.addEventListener("characteristicvaluechanged", e => onMsg(dec.decode(e.target.value)));
+    $("connect").textContent = "Disconnect"; $("connect").className = "secondary full"; $("usb").disabled = true;
+    setStatus("Connected", true); log("connected to " + (device.name || "car"));
+  } catch (e) { rx = null; setStatus("Not connected"); if (e.name === "NotFoundError") device = null; else log("error: " + e.message); }
+};
+function onMsg(msg) {
+  const v = msg.match(/(\d+\.\d+)V/);
+  if (v) { const volts = parseFloat(v[1]); const pct = Math.max(0, Math.min(100, Math.round((volts - 6.6) / 1.8 * 100)));
+    $("batt").textContent = volts.toFixed(2) + " V (" + pct + "%)"; $("batt").style.color = volts < 7.0 ? "var(--stop)" : "var(--text)"; }
+  if (msg.startsWith("EMPTY") || msg.startsWith("NO BATT")) abortRun("car says: " + msg);
+  if (!msg.startsWith("up ")) log("← " + msg);
+}
+$("usb").onclick = async () => {
+  if (port) { await stopProgram(); await usbClose(); return; }
+  try {
+    port = await navigator.serial.requestPort(); await port.open({ baudRate: 115200 });
+    usbWriter = port.writable.getWriter(); rx = { usb: true };
+    $("usb").textContent = "Disconnect USB"; $("connect").disabled = true; setStatus("Connected by USB", true); log("connected by USB");
+    usbHb = setInterval(() => { if (!running) write("H"); }, 250); usbRead();
+  } catch (e) { log("USB error: " + e.message); await usbClose(); }
+};
+async function usbRead() {
+  let buf = "", ended = false;
+  try { while (port && port.readable && !ended) { const r = port.readable.getReader(); usbReader = r;
+      try { for (;;) { const { value, done } = await r.read(); if (done) { ended = true; break; }
+          buf += dec.decode(value); let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).replace("\r", ""); buf = buf.slice(i + 1); if (l) onMsg(l); } }
+      } finally { r.releaseLock(); } } } catch (e) { log("USB lost: " + e.message); }
+  if (port) await usbClose();
+}
+async function usbClose() {
+  clearInterval(usbHb); usbHb = null; abortRun("USB closed");
+  try { if (usbReader) await usbReader.cancel(); } catch (e) {} usbReader = null;
+  try { if (usbWriter) usbWriter.releaseLock(); } catch (e) {} usbWriter = null;
+  try { if (port) await port.close(); } catch (e) {} port = null; rx = null;
+  setStatus("Not connected"); $("usb").textContent = "Connect by USB cable"; $("connect").disabled = !navigator.bluetooth;
+}
+if (navigator.serial) navigator.serial.addEventListener("disconnect", () => { if (port) { log("USB unplugged"); usbClose(); } });
+
+// ===================== program model =====================
+// step: {k:'fwd'|'left'|'right'|'wait'|'rep'|'end', s: seconds, p: speed %, n: times}
+let prog = [];
+const DEF = { fwd: { k: "fwd", s: 1, p: 70 }, left: { k: "left", s: 0.5, p: 70 }, right: { k: "right", s: 0.5, p: 70 },
+              wait: { k: "wait", s: 1 }, rep: { k: "rep", n: 4 }, end: { k: "end" } };
+const NAME = { fwd: "▲ Forward", left: "↰ Turn left", right: "↱ Turn right", wait: "■ Stop & wait", rep: "⟳ Repeat", end: "End repeat" };
+const CLS = { fwd: "k-fwd", left: "k-left", right: "k-right", wait: "k-wait", rep: "k-rep", end: "k-end" };
+let running = false, nowIdx = -1;
+
+document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
+  if (running) return;
+  const k = b.dataset.add;
+  if (k === "rep") { prog.push({ ...DEF.rep }, { ...DEF.end }); } else prog.push({ ...DEF[k] });
+  render(); autosave();
+});
+
+function check() {                                     // returns error text or ""
+  let depth = 0;
+  for (const st of prog) { if (st.k === "rep") depth++; if (st.k === "end") { depth--; if (depth < 0) return "An “End repeat” has no “Repeat” above it."; } }
+  if (depth > 0) return "A “Repeat” is missing its “End repeat”.";
+  if (depth > 3) return "";
+  return "";
+}
+// expand loops into a flat list of {L, R, ms, idx}
+function plan() {
+  const ts = $("tstyle").value;
+  const out = [];
+  function run(a, b) {                                 // steps a..b-1
+    for (let i = a; i < b; i++) {
+      const st = prog[i];
+      if (st.k === "rep") { let d = 1, j = i + 1; while (j < b && d) { if (prog[j].k === "rep") d++; if (prog[j].k === "end") d--; j++; }
+        const n = Math.max(1, Math.min(50, Math.round(st.n || 1)));
+        for (let r = 0; r < n; r++) run(i + 1, j - 1);
+        i = j - 1; continue; }
+      if (st.k === "end") continue;
+      const ms = Math.round(Math.max(0.1, Math.min(30, +st.s || 0)) * 1000);
+      const v = Math.round(255 * Math.max(10, Math.min(100, +st.p || 0)) / 100);
+      const slow = ts === "pivot" ? 0 : Math.round(v / 2);
+      if (st.k === "fwd")   out.push({ L: v, R: v, ms, idx: i });
+      if (st.k === "left")  out.push({ L: slow, R: v, ms, idx: i });
+      if (st.k === "right") out.push({ L: v, R: slow, ms, idx: i });
+      if (st.k === "wait")  out.push({ L: 0, R: 0, ms, idx: i });
+      if (out.length > 2000) throw new Error("Program is too long (over 2000 moves).");
+    }
+  }
+  run(0, prog.length);
+  return out;
+}
+
+function render() {
+  const el = $("prog"); el.innerHTML = "";
+  if (!prog.length) el.innerHTML = '<div class="empty">Click a block on the left to add it here.<br>Drag blocks to change the order.</div>';
+  let depth = 0;
+  prog.forEach((st, i) => {
+    if (st.k === "end") depth = Math.max(0, depth - 1);
+    const d = document.createElement("div");
+    d.className = "blk " + CLS[st.k] + (i === nowIdx ? " now" : ""); d.draggable = !running; d.dataset.i = i;
+    d.style.marginLeft = (depth * 22) + "px";
+    let html = `<span class="n">${i + 1}</span><span class="t">${NAME[st.k]}</span>`;
+    if (st.k === "rep") html += `<input type="number" min="1" max="50" step="1" value="${st.n}" data-f="n"><span class="u">times</span>`;
+    if ("s" in st) html += `<span class="u">for</span><input type="number" min="0.1" max="30" step="0.1" value="${st.s}" data-f="s"><span class="u">s</span>`;
+    if ("p" in st) html += `<span class="u">speed</span><input type="number" min="10" max="100" step="5" value="${st.p}" data-f="p"><span class="u">%</span>`;
+    html += `<span class="sp"></span><button class="ib" data-up="${i}" title="Move up">↑</button><button class="ib" data-dn="${i}" title="Move down">↓</button><button class="ib" data-x="${i}" title="Delete">✕</button>`;
+    d.innerHTML = html;
+    if (st.k === "rep") depth++;
+    el.appendChild(d);
+  });
+  el.querySelectorAll("input[data-f]").forEach(inp => {
+    inp.disabled = running;
+    inp.oninput = () => { const i = +inp.closest(".blk").dataset.i; prog[i][inp.dataset.f] = parseFloat(inp.value) || 0; updateTotal(); drawPath(); autosave(); };
+    inp.onmousedown = e => e.stopPropagation();
+  });
+  el.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { if (running) return; const i = +b.dataset.x; delStep(i); });
+  el.querySelectorAll("[data-up]").forEach(b => b.onclick = () => move(+b.dataset.up, +b.dataset.up - 1));
+  el.querySelectorAll("[data-dn]").forEach(b => b.onclick = () => move(+b.dataset.dn, +b.dataset.dn + 2));
+  // drag to reorder
+  el.querySelectorAll(".blk").forEach(d => {
+    d.ondragstart = e => { e.dataTransfer.setData("text/plain", d.dataset.i); };
+    d.ondragover = e => { e.preventDefault(); d.classList.add("drop"); };
+    d.ondragleave = () => d.classList.remove("drop");
+    d.ondrop = e => { e.preventDefault(); d.classList.remove("drop"); move(+e.dataTransfer.getData("text/plain"), +d.dataset.i); };
+  });
+  el.ondragover = e => e.preventDefault();
+  el.ondrop = e => { if (e.target === el) move(+e.dataTransfer.getData("text/plain"), prog.length); };
+  updateTotal(); drawPath(); refreshButtons();
+}
+function delStep(i) {                                   // deleting a Repeat also deletes its End (and vice versa)
+  const st = prog[i];
+  if (st.k === "rep") { let d = 1, j = i + 1; while (j < prog.length && d) { if (prog[j].k === "rep") d++; if (prog[j].k === "end") d--; j++; }
+    if (!d) prog.splice(j - 1, 1); }
+  if (st.k === "end") { let d = 1, j = i - 1; while (j >= 0 && d) { if (prog[j].k === "end") d++; if (prog[j].k === "rep") d--; j--; }
+    if (!d) { prog.splice(i, 1); prog.splice(j + 1, 1); render(); autosave(); return; } }
+  prog.splice(i, 1); render(); autosave();
+}
+function move(from, to) {                               // "to" = insert before this index
+  if (running || from === to || from < 0 || from >= prog.length || to < 0 || to > prog.length) return;
+  const [st] = prog.splice(from, 1); if (to > from) to--; prog.splice(to, 0, st); render(); autosave();
+}
+function updateTotal() {
+  const e = check(); $("err").textContent = e;
+  if (e) { $("total").textContent = ""; return; }
+  try { const p = plan(); const t = p.reduce((a, s) => a + s.ms, 0) / 1000; $("total").textContent = `${p.length} moves · ${t.toFixed(1)} s`; }
+  catch (err) { $("err").textContent = err.message; }
+}
+function refreshButtons() {
+  $("run").disabled = running || !connected() || !prog.length || !!check();
+  $("sim").disabled = running || !prog.length || !!check();
+  $("run").textContent = connected() ? "▶ Run on car" : "▶ Run (connect first)";
+}
+
+// ===================== running on the car =====================
+let runToken = 0;
+async function runProgram(onCar) {
+  if (running || check()) return;
+  let steps; try { steps = plan(); } catch (e) { $("err").textContent = e.message; return; }
+  running = true; const my = ++runToken; render();
+  log(onCar ? "▶ running on the car" : "▶ preview");
+  const vm = +$("vmax").value, wm = +$("wmax").value;
+  let pose = { x: 0, y: 0, a: 0 }, trail = [{ x: 0, y: 0 }];
+  try {
+    for (const st of steps) {
+      if (my !== runToken) break;
+      nowIdx = st.idx; markNow();
+      const t0 = performance.now();
+      let last = t0;
+      while (my === runToken) {
+        const now = performance.now(), el = now - t0;
+        // simulate this slice
+        const dt = (Math.min(now, t0 + st.ms) - last) / 1000; last = Math.min(now, t0 + st.ms);
+        stepPose(pose, st.L, st.R, dt, vm, wm); trail.push({ x: pose.x, y: pose.y }); drawPath(trail, pose);
+        if (el >= st.ms) break;
+        if (onCar) { if (st.L === 0 && st.R === 0) await write("S"); else await write(`L${st.L},R${st.R}`); }
+        await sleep(Math.min(TICK_MS, st.ms - el));
+      }
+    }
+  } finally {
+    if (onCar) await sendStop();
+    if (my === runToken) log("■ done");
+    running = false; nowIdx = -1; render();
+  }
+}
+function abortRun(why) { if (running) { runToken++; log("■ stopped: " + why); } }
+async function stopProgram() { runToken++; await sendStop(); }
+$("run").onclick = () => runProgram(true);
+$("sim").onclick = () => runProgram(false);
+$("stop").onclick = async () => { const was = running; runToken++; await sendStop(); if (was) log("■ stopped by you"); };
+document.addEventListener("keydown", e => { if (e.code === "Space" || e.code === "Escape") { if (e.target.tagName !== "INPUT") e.preventDefault(); $("stop").click(); } });
+function markNow() { document.querySelectorAll(".blk").forEach(d => d.classList.toggle("now", +d.dataset.i === nowIdx)); }
+
+// ===================== preview (differential drive) =====================
+function stepPose(p, L, R, dt, vmax, wmax) {           // vmax cm/s at 255 both sides; wmax deg/s for one side at 255, other at 0
+  const vl = L / 255, vr = R / 255;
+  const v = vmax * (vl + vr) / 2;
+  const w = (wmax * Math.PI / 180) * (vr - vl);        // left turn positive
+  p.a += w * dt; p.x += v * Math.cos(p.a) * dt; p.y += v * Math.sin(p.a) * dt;
+}
+const cv = $("cv"), cx = cv.getContext("2d");
+function drawPath(trail, pose) {
+  if (!trail) {                                        // full predicted path
+    if (check()) { trail = [{ x: 0, y: 0 }]; pose = { x: 0, y: 0, a: 0 }; }
+    else { let steps; try { steps = plan(); } catch (e) { steps = []; }
+      pose = { x: 0, y: 0, a: 0 }; trail = [{ x: 0, y: 0 }];
+      const vm = +$("vmax").value, wm = +$("wmax").value;
+      for (const st of steps) { const n = Math.max(1, Math.ceil(st.ms / 50)); for (let k = 0; k < n; k++) { stepPose(pose, st.L, st.R, st.ms / 1000 / n, vm, wm); trail.push({ x: pose.x, y: pose.y }); } } }
+  }
+  const W = cv.width;
+  let ext = 100;                                       // cm half-width of the view
+  for (const q of trail) ext = Math.max(ext, Math.abs(q.x) * 1.15 + 20, Math.abs(q.y) * 1.15 + 20);
+  const s = (W / 2) / ext;
+  const X = x => W / 2 + x * s, Y = y => W / 2 - y * s;   // world: +x = right, +y = up; car starts facing right
+  cx.clearRect(0, 0, W, W);
+  cx.strokeStyle = "#2a3039"; cx.lineWidth = 1.5;
+  const g = 50; for (let v = -Math.ceil(ext / g) * g; v <= ext; v += g) {
+    cx.beginPath(); cx.moveTo(X(v), 0); cx.lineTo(X(v), W); cx.stroke(); cx.beginPath(); cx.moveTo(0, Y(v)); cx.lineTo(W, Y(v)); cx.stroke(); }
+  cx.strokeStyle = "#ffb020"; cx.lineWidth = 4; cx.lineJoin = "round"; cx.beginPath();
+  trail.forEach((q, i) => i ? cx.lineTo(X(q.x), Y(q.y)) : cx.moveTo(X(q.x), Y(q.y))); cx.stroke();
+  cx.fillStyle = "#3ecf8e"; cx.beginPath(); cx.arc(X(0), Y(0), 7, 0, 7); cx.fill();
+  // car
+  const L = 26 * s / 1.0, Wd = 16 * s;
+  cx.save(); cx.translate(X(pose.x), Y(pose.y)); cx.rotate(-pose.a);
+  cx.fillStyle = "#4a9dff"; cx.fillRect(-L / 2, -Wd / 2, L, Wd);
+  cx.fillStyle = "#fff"; cx.beginPath(); cx.moveTo(L / 2, 0); cx.lineTo(L / 2 - Wd * 0.5, -Wd * 0.35); cx.lineTo(L / 2 - Wd * 0.5, Wd * 0.35); cx.fill();
+  cx.restore();
+}
+["vmax", "wmax", "tstyle"].forEach(id => $(id).addEventListener("input", () => {
+  $("vv").textContent = $("vmax").value + " cm/s"; $("wv").textContent = $("wmax").value + " °/s"; saveTune(); updateTotal(); if (!running) drawPath(); }));
+
+// ===================== save / load =====================
+const LS = "xenoncar_programs_v1";
+function store() { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch (e) { return {}; } }
+function putStore(o) { try { localStorage.setItem(LS, JSON.stringify(o)); } catch (e) {} }
+function fillSlots() { const o = store(); const sel = $("slots"); const cur = sel.value; sel.innerHTML = "";
+  Object.keys(o.saved || {}).sort().forEach(n => { const op = document.createElement("option"); op.value = op.textContent = n; sel.appendChild(op); });
+  if (!sel.options.length) { const op = document.createElement("option"); op.textContent = "(no saved programs)"; op.value = ""; sel.appendChild(op); }
+  if (cur) sel.value = cur; }
+function autosave() { const o = store(); o.current = prog; putStore(o); }
+function saveTune() { const o = store(); o.tune = { vmax: $("vmax").value, wmax: $("wmax").value, tstyle: $("tstyle").value }; putStore(o); }
+function clean(a) { const ok = ["fwd", "left", "right", "wait", "rep", "end"];
+  if (!Array.isArray(a)) throw new Error("not a program");
+  return a.filter(s => s && ok.includes(s.k)).map(s => { const t = { ...DEF[s.k] }; for (const f of ["s", "p", "n"]) if (f in t && isFinite(+s[f])) t[f] = +s[f]; return t; }); }
+$("save").onclick = () => { if (!prog.length) return; const n = prompt("Name for this program:", $("slots").value || "My program"); if (!n) return;
+  const o = store(); o.saved = o.saved || {}; o.saved[n.slice(0, 40)] = prog; putStore(o); fillSlots(); $("slots").value = n.slice(0, 40); log("saved “" + n + "”"); };
+$("load").onclick = () => { if (running) return; const n = $("slots").value; const o = store(); if (!n || !o.saved || !o.saved[n]) return;
+  prog = clean(o.saved[n]); render(); autosave(); log("opened “" + n + "”"); };
+$("del").onclick = () => { const n = $("slots").value; const o = store(); if (!n || !o.saved || !o.saved[n]) return; if (!confirm("Delete “" + n + "”?")) return;
+  delete o.saved[n]; putStore(o); fillSlots(); };
+$("clear").onclick = () => { if (running || !prog.length) return; if (!confirm("Remove all blocks?")) return; prog = []; render(); autosave(); };
+$("export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ xenoncar: 1, program: prog }, null, 1)], { type: "application/json" }));
+  a.download = ($("slots").value || "car-program") + ".json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+$("import").onclick = () => $("file").click();
+$("file").onchange = async () => { const f = $("file").files[0]; if (!f) return;
+  try { const j = JSON.parse(await f.text()); prog = clean(j.program || j); render(); autosave(); log("opened file " + f.name); }
+  catch (e) { log("could not read that file"); } $("file").value = ""; };
+
+(function init() {
+  const o = store();
+  if (o.tune) { $("vmax").value = o.tune.vmax; $("wmax").value = o.tune.wmax; $("tstyle").value = o.tune.tstyle || "pivot"; }
+  $("vv").textContent = $("vmax").value + " cm/s"; $("wv").textContent = $("wmax").value + " °/s";
+  try { prog = clean(o.current || []); } catch (e) { prog = []; }
+  if (!prog.length) prog = [{ k: "rep", n: 4 }, { k: "fwd", s: 1, p: 70 }, { k: "right", s: 0.5, p: 70 }, { k: "end" }].map(s => ({ ...DEF[s.k], ...s }));
+  fillSlots(); render();
+})();
+</script>
+</body>
+</html>
